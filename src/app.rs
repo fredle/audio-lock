@@ -481,27 +481,8 @@ impl eframe::App for App {
 
 /// 32x32 blue disc with a white padlock-like glyph.
 fn make_icon() -> Option<Icon> {
-    const N: u32 = 32;
-    let mut rgba = vec![0u8; (N * N * 4) as usize];
-    for y in 0..N {
-        for x in 0..N {
-            let (dx, dy) = (x as f32 - 15.5, y as f32 - 15.5);
-            let i = ((y * N + x) * 4) as usize;
-            let in_disc = dx * dx + dy * dy <= 15.0 * 15.0;
-            let body = (10..=21).contains(&x) && (15..=24).contains(&y);
-            let r = (dx * dx + (y as f32 - 14.0).powi(2)).sqrt();
-            let shackle = y <= 15 && (4.5..=6.5).contains(&r) && y >= 6;
-            let px = if in_disc && (body || shackle) {
-                [255, 255, 255, 255]
-            } else if in_disc {
-                [37, 99, 235, 255]
-            } else {
-                [0, 0, 0, 0]
-            };
-            rgba[i..i + 4].copy_from_slice(&px);
-        }
-    }
-    Icon::from_rgba(rgba, N, N).ok()
+    // The same drawn mark as the exe icon (assets/make-icon.ps1), 64 x 64 RGBA.
+    Icon::from_rgba(include_bytes!("../assets/icon-64.rgba").to_vec(), 64, 64).ok()
 }
 
 fn build_tray(ctx: &egui::Context, engine: Arc<Engine>, t: &Strings) -> Option<Tray> {
