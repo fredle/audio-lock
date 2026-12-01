@@ -3,6 +3,7 @@
 //! with the auto-update toggle and version is required on every factory app.
 
 use crate::audio::{Config, DeviceInfo, Engine};
+use crate::i18n::{Lang, Strings, fill};
 use crate::logic::{self, Flow, LockedMic, Pin, Slot};
 use eframe::egui;
 use std::sync::Arc;
@@ -43,7 +44,9 @@ enum Tab {
 
 struct Tray {
     _icon: TrayIcon,
+    show_item: MenuItem,
     pause_item: CheckMenuItem,
+    quit_item: MenuItem,
 }
 
 pub struct App {
@@ -56,20 +59,25 @@ pub struct App {
     tab: Tab,
     autostart: bool,
     last_paused: bool,
+    lang: Lang,
+    t: &'static Strings,
 }
 
 impl App {
     fn new(ctx: &egui::Context, start_hidden: bool) -> Self {
         let settings = crate::settings::load();
+        let lang = settings.language.unwrap_or_else(Lang::system);
+        crate::theme::install_fonts(ctx, &[lang, Lang::system()]);
         let engine = Arc::new(Engine::start(
             Config {
                 locks: settings.locked_mics.clone(),
                 pins: settings.pins.clone(),
                 paused: false,
+                lang,
             },
             ctx.clone(),
         ));
-        let tray = build_tray(ctx, engine.clone());
+        let tray = build_tray(ctx, engine.clone(), lang.strings());
         if tray.is_none() && start_hidden {
             // No tray to restore from: never leave the app invisible.
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -77,13 +85,36 @@ impl App {
         Self {
             settings,
             version: crate::update::current_version(),
-            feedback: Default::default(),
+            feedback: {
+                let mut f = crate::feedback::Feedback::default();
+                f.set_texts(lang.feedback_texts());
+                f
+            },
             engine,
             tray,
             tab: Tab::Microphones,
             autostart: crate::autostart::is_enabled(),
             last_paused: false,
+            lang,
+            t: lang.strings(),
         }
+    }
+
+    fn set_language(&mut self, lang: Lang, ctx: &egui::Context) {
+        self.lang = lang;
+        self.t = lang.strings();
+        self.feedback.set_texts(lang.feedback_texts());
+        crate::theme::install_fonts(ctx, &[lang, Lang::system()]);
+        self.engine.set_lang(lang);
+        if let Some(tray) = &self.tray {
+            tray.show_item.set_text(self.t.tray_open);
+            tray.pause_item.set_text(self.t.pause_locking);
+            tray.quit_item.set_text(self.t.tray_quit);
+        }
+        self.last_paused = !self.engine.paused();
+        self.sync_tray();
+        self.settings.language = Some(lang);
+        crate::settings::save(&self.settings);
     }
 
     fn save_rules(&mut self) {
@@ -99,38 +130,33 @@ impl App {
             .iter()
             .filter(|s| self.settings.pins.get(**s).is_some())
             .count();
-        ui.horizontal(|ui| {
+        let t = self.t;
+        ui.horizontal_wrapped(|ui| {
             if paused {
-                ui.colored_label(egui::Color32::from_rgb(220, 150, 40), "Paused");
-                ui.weak("Changes are not being reverted.");
+                ui.colored_label(egui::Color32::from_rgb(220, 150, 40), t.paused);
+                ui.weak(t.paused_hint);
             } else if locks + pins == 0 {
-                ui.weak("Nothing locked yet. Lock a microphone or pin a default device.");
+                ui.weak(t.nothing_locked);
             } else {
-                ui.colored_label(egui::Color32::from_rgb(70, 170, 90), "Active");
-                ui.weak(format!(
-                    "{locks} microphone{} locked, {pins} default{} pinned",
-                    if locks == 1 { "" } else { "s" },
-                    if pins == 1 { "" } else { "s" },
+                ui.colored_label(egui::Color32::from_rgb(70, 170, 90), t.active);
+                ui.weak(fill(
+                    t.summary,
+                    &[("locks", &locks.to_string()), ("pins", &pins.to_string())],
                 ));
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let label = if paused {
-                    "Resume locking"
-                } else {
-                    "Pause locking"
-                };
-                if ui
-                    .button(label)
-                    .on_hover_text("Ctrl+P. Pause while you intend to change a level or device.")
-                    .clicked()
-                {
-                    self.engine.set_paused(!paused);
-                }
-            });
         });
+        let label = if paused {
+            t.resume_locking
+        } else {
+            t.pause_locking
+        };
+        if ui.button(label).on_hover_text(t.pause_hint).clicked() {
+            self.engine.set_paused(!paused);
+        }
     }
 
     fn mics_tab(&mut self, ui: &mut egui::Ui) {
+        let t = self.t;
         let (mics, ready, error): (Vec<DeviceInfo>, bool, Option<String>) = {
             let s = self.engine.state();
             (
@@ -149,18 +175,18 @@ impl App {
             return;
         }
         if !ready {
-            ui.weak("Looking for microphones...");
+            ui.weak(t.looking_mics);
             return;
         }
-        ui.label("Tick a microphone to hold its level. Apps that change it are reverted at once.");
+        ui.label(t.mics_intro);
         ui.add_space(6.0);
         let mut changed = false;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if mics.is_empty() && self.settings.locked_mics.is_empty() {
                 ui.add_space(20.0);
                 ui.vertical_centered(|ui| {
-                    ui.strong("No microphones found");
-                    ui.weak("Connect a microphone and it will appear here.");
+                    ui.strong(t.no_mics);
+                    ui.weak(t.no_mics_hint);
                 });
             }
             for mic in &mics {
@@ -186,7 +212,7 @@ impl App {
                         Some(lock) => {
                             let mut pct = logic::percent(lock.level) as f32;
                             ui.horizontal(|ui| {
-                                ui.label("Locked at");
+                                ui.label(t.locked_at);
                                 if ui
                                     .add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix("%").integer())
                                     .changed()
@@ -196,12 +222,12 @@ impl App {
                                 }
                             });
                             if let Some(v) = mic.volume {
-                                ui.weak(format!("Current level {}%", logic::percent(v)));
+                                ui.weak(fill(t.current_level, &[("n", &logic::percent(v).to_string())]));
                             }
                         }
                         None => {
                             if let Some(v) = mic.volume {
-                                ui.weak(format!("Level {}% (not locked)", logic::percent(v)));
+                                ui.weak(fill(t.level_not_locked, &[("n", &logic::percent(v).to_string())]));
                             }
                         }
                     }
@@ -216,16 +242,16 @@ impl App {
                 ui.group(|ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        ui.label(format!("{} (not connected)", lock.name));
+                        ui.label(fill(t.not_connected, &[("name", &lock.name)]));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Remove").clicked() {
+                            if ui.button(t.remove).clicked() {
                                 remove = Some(i);
                             }
                         });
                     });
-                    ui.weak(format!(
-                        "Will be locked at {}% when it is connected again.",
-                        logic::percent(lock.level)
+                    ui.weak(fill(
+                        t.will_lock,
+                        &[("n", &logic::percent(lock.level).to_string())],
                     ));
                 });
             }
@@ -240,6 +266,7 @@ impl App {
     }
 
     fn defaults_tab(&mut self, ui: &mut egui::Ui) {
+        let t = self.t;
         let (devices, defaults, ready) = {
             let s = self.engine.state();
             (
@@ -249,21 +276,21 @@ impl App {
             )
         };
         if !ready {
-            ui.weak("Looking for audio devices...");
+            ui.weak(t.looking_devices);
             return;
         }
-        ui.label("Pin a device and Windows (or an app) can no longer switch away from it.");
+        ui.label(t.pin_intro);
         ui.add_space(6.0);
         let mut changed = false;
         for slot in Slot::ALL {
             ui.group(|ui| {
                 ui.set_width(ui.available_width());
-                ui.strong(slot.label());
+                ui.strong(t.slot_label(slot));
                 let pinned = self.settings.pins.get(slot).cloned();
                 let selected = match &pinned {
-                    None => "Not pinned".to_string(),
+                    None => t.not_pinned.to_string(),
                     Some(p) if devices.iter().any(|d| d.id == p.id) => p.name.clone(),
-                    Some(p) => format!("{} (not connected)", p.name),
+                    Some(p) => fill(t.not_connected, &[("name", &p.name)]),
                 };
                 let options: Vec<&DeviceInfo> =
                     devices.iter().filter(|d| d.flow == slot.flow()).collect();
@@ -271,7 +298,7 @@ impl App {
                     .width(ui.available_width() - 8.0)
                     .selected_text(selected)
                     .show_ui(ui, |ui| {
-                        if ui.selectable_label(pinned.is_none(), "Not pinned").clicked() {
+                        if ui.selectable_label(pinned.is_none(), t.not_pinned).clicked() {
                             self.settings.pins.set(slot, None);
                             changed = true;
                         }
@@ -290,12 +317,12 @@ impl App {
                         }
                     });
                 if options.is_empty() {
-                    ui.weak("No devices found.");
+                    ui.weak(t.no_devices);
                 } else if let Some(cur) = defaults[slot.index()]
                     .as_ref()
                     .and_then(|id| devices.iter().find(|d| &d.id == id))
                 {
-                    ui.weak(format!("Windows is currently using: {}", cur.name));
+                    ui.weak(fill(t.windows_using, &[("name", &cur.name)]));
                 }
             });
         }
@@ -305,12 +332,13 @@ impl App {
     }
 
     fn activity_tab(&mut self, ui: &mut egui::Ui) {
+        let t = self.t;
         let entries = self.engine.state().log.newest_first();
         ui.horizontal(|ui| {
-            ui.label("What Audio Lock changed back, newest first.");
+            ui.label(t.activity_intro);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .add_enabled(!entries.is_empty(), egui::Button::new("Clear"))
+                    .add_enabled(!entries.is_empty(), egui::Button::new(t.clear))
                     .clicked()
                 {
                     self.engine.state().log.clear();
@@ -321,8 +349,8 @@ impl App {
         if entries.is_empty() {
             ui.add_space(20.0);
             ui.vertical_centered(|ui| {
-                ui.strong("Nothing yet");
-                ui.weak("When an app changes a locked level or Windows switches a pinned device, it is listed here.");
+                ui.strong(t.nothing_yet);
+                ui.weak(t.nothing_yet_hint);
             });
             return;
         }
@@ -341,27 +369,43 @@ impl App {
     }
 
     fn footer(&mut self, ui: &mut egui::Ui) {
+        let t = self.t;
         ui.horizontal(|ui| {
             let mut auto_update = self.settings.auto_update;
             if ui
-                .checkbox(&mut auto_update, "Automatically update")
-                .on_hover_text("Checks for new versions about once a day and installs them in the background.")
+                .checkbox(&mut auto_update, t.auto_update)
+                .on_hover_text(t.auto_update_hint)
                 .changed()
             {
                 self.settings.auto_update = auto_update;
                 crate::settings::save(&self.settings);
             }
             if ui
-                .checkbox(&mut self.autostart, "Start with Windows")
-                .on_hover_text("Starts Audio Lock hidden in the tray when you sign in.")
+                .checkbox(&mut self.autostart, t.start_with_windows)
+                .on_hover_text(t.start_hint)
                 .changed()
             {
                 crate::autostart::set_enabled(self.autostart);
             }
+        });
+        ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.weak(format!("v{}", self.version));
                 ui.add_space(8.0);
                 self.feedback.link(ui);
+                let mut chosen = self.lang;
+                egui::ComboBox::from_id_salt("language")
+                    .selected_text(egui::RichText::new(self.lang.name()).small())
+                    .show_ui(ui, |ui| {
+                        for lang in Lang::ALL {
+                            ui.selectable_value(&mut chosen, lang, lang.name());
+                        }
+                    })
+                    .response
+                    .on_hover_text(t.language);
+                if chosen != self.lang {
+                    self.set_language(chosen, ui.ctx());
+                }
             });
         });
     }
@@ -375,7 +419,7 @@ impl App {
         if let Some(t) = &self.tray {
             t.pause_item.set_checked(paused);
             let _ = t._icon.set_tooltip(Some(if paused {
-                "Audio Lock (paused)"
+                self.t.tray_paused
             } else {
                 "Audio Lock"
             }));
@@ -408,17 +452,18 @@ impl eframe::App for App {
         self.sync_tray();
 
         egui::Panel::bottom("footer").show(ui_root, |ui| self.footer(ui));
+        let t = self.t;
         egui::CentralPanel::default().show(ui_root, |ui| {
             self.header(ui);
             ui.separator();
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.tab, Tab::Microphones, "Microphones");
-                ui.selectable_value(&mut self.tab, Tab::Defaults, "Default devices");
+                ui.selectable_value(&mut self.tab, Tab::Microphones, t.tab_mics);
+                ui.selectable_value(&mut self.tab, Tab::Defaults, t.tab_defaults);
                 let n = self.engine.state().log.len();
                 let label = if n == 0 {
-                    "Activity".to_string()
+                    t.tab_activity.to_string()
                 } else {
-                    format!("Activity ({n})")
+                    fill(t.tab_activity_n, &[("n", &n.to_string())])
                 };
                 ui.selectable_value(&mut self.tab, Tab::Activity, label);
             });
@@ -459,11 +504,11 @@ fn make_icon() -> Option<Icon> {
     Icon::from_rgba(rgba, N, N).ok()
 }
 
-fn build_tray(ctx: &egui::Context, engine: Arc<Engine>) -> Option<Tray> {
+fn build_tray(ctx: &egui::Context, engine: Arc<Engine>, t: &Strings) -> Option<Tray> {
     let menu = Menu::new();
-    let show = MenuItem::with_id(ID_SHOW, "Open Audio Lock", true, None);
-    let pause = CheckMenuItem::with_id(ID_PAUSE, "Pause locking", true, false, None);
-    let quit = MenuItem::with_id(ID_QUIT, "Quit", true, None);
+    let show = MenuItem::with_id(ID_SHOW, t.tray_open, true, None);
+    let pause = CheckMenuItem::with_id(ID_PAUSE, t.pause_locking, true, false, None);
+    let quit = MenuItem::with_id(ID_QUIT, t.tray_quit, true, None);
     menu.append_items(&[&show, &pause, &PredefinedMenuItem::separator(), &quit])
         .ok()?;
     let icon = TrayIconBuilder::new()
@@ -499,7 +544,9 @@ fn build_tray(ctx: &egui::Context, engine: Arc<Engine>) -> Option<Tray> {
     }));
     Some(Tray {
         _icon: icon,
+        show_item: show,
         pause_item: pause,
+        quit_item: quit,
     })
 }
 

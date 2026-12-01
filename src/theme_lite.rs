@@ -46,3 +46,34 @@ pub fn card(p: Palette) -> egui::Frame {
         .corner_radius(10)
         .inner_margin(egui::Margin::symmetric(16, 12))
 }
+
+/// Adds Windows' East Asian fonts for the display language (and Windows'
+/// own language) so those scripts show. egui's built-in fonts stay as the
+/// fallback and supply the symbols.
+pub fn install_fonts(ctx: &egui::Context, languages: &[crate::i18n::Lang]) {
+    let fonts_dir = std::path::PathBuf::from(std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into()))
+        .join("Fonts");
+    let mut fonts = egui::FontDefinitions::default();
+    for lang in languages {
+        // The shift puts mixed text on one baseline: some of these fonts sit
+        // higher on the line than the Latin font.
+        for (file, shift) in lang.system_fonts() {
+            if fonts.font_data.contains_key(*file) {
+                break;
+            }
+            let Ok(bytes) = std::fs::read(fonts_dir.join(file)) else {
+                continue;
+            };
+            let data = egui::FontData::from_owned(bytes).tweak(egui::FontTweak {
+                y_offset_factor: *shift,
+                ..Default::default()
+            });
+            fonts.font_data.insert((*file).to_owned(), std::sync::Arc::new(data));
+            for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+                fonts.families.entry(family).or_default().push((*file).to_owned());
+            }
+            break;
+        }
+    }
+    ctx.set_fonts(fonts);
+}

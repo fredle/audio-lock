@@ -5,6 +5,7 @@
 // COM method names keep their Windows spelling.
 #![allow(non_snake_case)]
 
+use crate::i18n::{Lang, Strings, fill};
 use crate::logic::{self, ActivityLog, Flow, LockedMic, Pins, Slot};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
@@ -44,6 +45,8 @@ pub struct Config {
     pub locks: Vec<LockedMic>,
     pub pins: Pins,
     pub paused: bool,
+    /// Language of the activity log and error text.
+    pub lang: Lang,
 }
 
 #[derive(Default)]
@@ -87,7 +90,8 @@ impl Engine {
             .spawn(move || {
                 if let Err(e) = run_worker(&worker_shared, worker_tx, rx, &ctx) {
                     let mut s = lock(&worker_shared);
-                    s.snapshot.error = Some(format!("Audio engine stopped: {e}"));
+                    let t = s.config.lang.strings();
+                    s.snapshot.error = Some(fill(t.engine_stopped, &[("err", &e)]));
                     s.snapshot.ready = true;
                     drop(s);
                     ctx.request_repaint();
@@ -118,13 +122,15 @@ impl Engine {
                 return;
             }
             s.config.paused = paused;
-            let msg = if paused {
-                "Locking paused"
-            } else {
-                "Locking resumed"
-            };
+            let t = s.config.lang.strings();
+            let msg = if paused { t.log_paused } else { t.log_resumed };
             s.log.push(now_string(), msg.to_string());
         }
+        let _ = self.tx.send(Event::Wake);
+    }
+
+    pub fn set_lang(&self, lang: Lang) {
+        self.state().config.lang = lang;
         let _ = self.tx.send(Event::Wake);
     }
 
@@ -262,7 +268,7 @@ fn device_id(device: &IMMDevice) -> Option<String> {
     unsafe { device.GetId() }.ok().map(pwstr_to_string)
 }
 
-fn device_name(device: &IMMDevice) -> String {
+fn device_name(device: &IMMDevice, unknown: &str) -> String {
     let name = (|| -> windows::core::Result<String> {
         let store = unsafe { device.OpenPropertyStore(STGM_READ)? };
         let value = unsafe { store.GetValue(&PKEY_Device_FriendlyName)? };
@@ -271,7 +277,7 @@ fn device_name(device: &IMMDevice) -> String {
     })();
     name.ok()
         .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| "Unknown device".into())
+        .unwrap_or_else(|| unknown.to_owned())
 }
 
 fn read_volume(device: &IMMDevice) -> Option<f32> {
@@ -279,7 +285,7 @@ fn read_volume(device: &IMMDevice) -> Option<f32> {
     unsafe { ep.GetMasterVolumeLevelScalar() }.ok()
 }
 
-fn enumerate(enumerator: &IMMDeviceEnumerator) -> Vec<ActiveDevice> {
+fn enumerate(enumerator: &IMMDeviceEnumerator, t: &Strings) -> Vec<ActiveDevice> {
     let mut out = Vec::new();
     for (flow, data_flow) in [(Flow::Playback, eRender), (Flow::Record, eCapture)] {
         let Ok(coll) = (unsafe { enumerator.EnumAudioEndpoints(data_flow, DEVICE_STATE_ACTIVE) })
@@ -302,7 +308,7 @@ fn enumerate(enumerator: &IMMDeviceEnumerator) -> Vec<ActiveDevice> {
             out.push(ActiveDevice {
                 info: DeviceInfo {
                     id,
-                    name: device_name(&device),
+                    name: device_name(&device, t.unknown_device),
                     flow,
                     volume,
                 },
@@ -372,14 +378,15 @@ fn pass(
     regs: &mut HashMap<String, Registration>,
     was_present: &mut HashMap<String, bool>,
 ) {
-    let devices = enumerate(enumerator);
     let config = lock(shared).config.clone();
+    let t = config.lang.strings();
+    let devices = enumerate(enumerator, t);
     let name_of = |id: &str| -> String {
         devices
             .iter()
             .find(|d| d.info.id == id)
             .map(|d| d.info.name.clone())
-            .unwrap_or_else(|| "another device".into())
+            .unwrap_or_else(|| t.another_device.into())
     };
     let mut events: Vec<String> = Vec::new();
 
@@ -394,12 +401,12 @@ fn pass(
         let Some(active) = active else {
             regs.remove(&l.id);
             if before == Some(true) {
-                events.push(format!("{} disconnected; will lock again when it returns", l.name));
+                events.push(fill(t.log_disconnected, &[("name", &l.name)]));
             }
             continue;
         };
         if before == Some(false) {
-            events.push(format!("{} reconnected", l.name));
+            events.push(fill(t.log_reconnected, &[("name", &l.name)]));
         }
         if !regs.contains_key(&l.id) {
             let reg = (|| -> windows::core::Result<Registration> {
@@ -413,7 +420,10 @@ fn pass(
                 Ok(r) => {
                     regs.insert(l.id.clone(), r);
                 }
-                Err(e) => events.push(format!("{}: cannot watch level ({e})", l.name)),
+                Err(e) => events.push(fill(
+                    t.log_cannot_watch,
+                    &[("name", &l.name), ("err", &e.to_string())],
+                )),
             }
         }
         if config.paused {
@@ -424,10 +434,20 @@ fn pass(
             if logic::volume_differs(current, l.level) {
                 match unsafe { reg.endpoint.SetMasterVolumeLevelScalar(l.level, std::ptr::null()) } {
                     Ok(()) => {
-                        events.push(logic::log_message_volume(&l.name, current, l.level));
+                        events.push(fill(
+                            t.log_level_restored,
+                            &[
+                                ("name", &l.name),
+                                ("a", &logic::percent(current).to_string()),
+                                ("b", &logic::percent(l.level).to_string()),
+                            ],
+                        ));
                         refreshed_volumes.insert(l.id.clone(), l.level);
                     }
-                    Err(e) => events.push(format!("{}: could not restore level ({e})", l.name)),
+                    Err(e) => events.push(fill(
+                        t.log_level_failed,
+                        &[("name", &l.name), ("err", &e.to_string())],
+                    )),
                 }
             }
         }
@@ -448,16 +468,26 @@ fn pass(
                 } else {
                     &[eConsole, eMultimedia]
                 };
-                let switched_to = current.as_deref().map(&name_of).unwrap_or_else(|| "no device".into());
+                let switched_to = current.as_deref().map(&name_of).unwrap_or_else(|| t.no_device.into());
                 match set_default_endpoint(&pin.id, roles) {
                     Ok(()) => {
-                        events.push(logic::log_message_default(slot, &switched_to, &pin.name));
+                        events.push(fill(
+                            t.log_default_restored,
+                            &[
+                                ("slot", t.slot_short(slot)),
+                                ("a", &switched_to),
+                                ("b", &pin.name),
+                            ],
+                        ));
                         current = Some(pin.id.clone());
                     }
-                    Err(e) => events.push(format!(
-                        "Could not restore {} to {} ({e})",
-                        slot.short(),
-                        pin.name
+                    Err(e) => events.push(fill(
+                        t.log_default_failed,
+                        &[
+                            ("slot", t.slot_short(slot)),
+                            ("name", &pin.name),
+                            ("err", &e.to_string()),
+                        ],
                     )),
                 }
             }

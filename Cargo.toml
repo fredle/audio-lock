@@ -13,7 +13,7 @@ velopack = "1.2"
 # Already in the build through velopack; used to send in-app feedback.
 ureq = "3"
 # COM bindings for Core Audio (endpoint volume, device enumeration).
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem", "Win32_Devices_FunctionDiscovery", "Win32_System_SystemInformation", "Win32_System_Registry"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem", "Win32_Devices_FunctionDiscovery", "Win32_System_SystemInformation", "Win32_System_Registry", "Win32_Globalization"] }
 # The #[implement]/#[interface] macros expand to paths in this crate (already
 # pulled in by `windows`).
 windows-core = "0.62"

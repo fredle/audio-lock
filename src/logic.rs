@@ -71,25 +71,6 @@ impl Slot {
         matches!(self, Slot::PlaybackComms | Slot::RecordComms)
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Slot::Playback => "Default playback device",
-            Slot::PlaybackComms => "Default communications playback",
-            Slot::Record => "Default recording device",
-            Slot::RecordComms => "Default communications recording",
-        }
-    }
-
-    /// Short lowercase phrase used in log messages.
-    pub fn short(self) -> &'static str {
-        match self {
-            Slot::Playback => "default playback",
-            Slot::PlaybackComms => "communications playback",
-            Slot::Record => "default recording",
-            Slot::RecordComms => "communications recording",
-        }
-    }
-
     pub fn index(self) -> usize {
         match self {
             Slot::Playback => 0,
@@ -202,29 +183,6 @@ pub fn format_time(hour: u16, minute: u16, second: u16) -> String {
     format!("{hour:02}:{minute:02}:{second:02}")
 }
 
-pub fn log_message_volume(name: &str, from: f32, to: f32) -> String {
-    format!(
-        "{name}: level changed to {}%, restored to {}%",
-        percent(from),
-        percent(to)
-    )
-}
-
-pub fn log_message_default(slot: Slot, switched_to: &str, restored: &str) -> String {
-    format!(
-        "{} changed to {switched_to}, restored to {restored}",
-        capitalise(slot.short())
-    )
-}
-
-fn capitalise(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-        None => String::new(),
-    }
-}
-
 /// Registry value for "start with Windows": quoted exe path plus the flag that
 /// keeps the window hidden in the tray.
 pub fn autostart_command(exe: &std::path::Path) -> String {
@@ -307,18 +265,6 @@ mod tests {
         assert_eq!(Slot::Record.flow(), Flow::Record);
         assert!(Slot::RecordComms.is_comms());
         assert!(!Slot::Playback.is_comms());
-    }
-
-    #[test]
-    fn messages_read_well() {
-        assert_eq!(
-            log_message_volume("Mic", 0.8, 0.5),
-            "Mic: level changed to 80%, restored to 50%"
-        );
-        assert_eq!(
-            log_message_default(Slot::Playback, "HDMI", "Speakers"),
-            "Default playback changed to HDMI, restored to Speakers"
-        );
     }
 
     #[test]
