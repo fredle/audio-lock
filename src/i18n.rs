@@ -1219,6 +1219,25 @@ mod tests {
     }
 
     #[test]
+    fn messages_read_well() {
+        assert_eq!(
+            fill(EN.log_level_restored, &[("name", "Mic"), ("a", "80"), ("b", "50")]),
+            "Mic: level changed to 80%, restored to 50%"
+        );
+        assert_eq!(
+            fill(
+                EN.log_default_restored,
+                &[("slot", "Default playback"), ("a", "HDMI"), ("b", "Speakers")]
+            ),
+            "Default playback: changed to HDMI, restored to Speakers"
+        );
+        assert_eq!(
+            fill(Lang::De.strings().log_level_restored, &[("name", "Mic"), ("a", "80"), ("b", "50")]),
+            "Mic: Pegel auf 80 % geändert, auf 50 % zurückgesetzt"
+        );
+    }
+
+    #[test]
     fn locales_map_to_languages() {
         for (locale, lang) in [
             ("en-GB", Lang::En),
