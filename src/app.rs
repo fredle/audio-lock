@@ -12,6 +12,8 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 
 const WIDTH: f32 = 520.0;
 const HEIGHT: f32 = 580.0;
+/// The app's Microsoft Store ID, for the "Rate it on the Store" line (src/rate.rs).
+const STORE_ID: &str = "XPFFXW414XP0W3";
 
 const ID_SHOW: &str = "show";
 const ID_PAUSE: &str = "pause";
@@ -54,6 +56,11 @@ pub struct App {
     version: String,
     /// "What would make this better?" (src/feedback.rs).
     feedback: crate::feedback::Feedback,
+    /// The "Rate it on the Store" line (src/rate.rs).
+    rate: crate::rate::RatePrompt,
+    /// Engine counters already seen, to spot a lock holding or failing.
+    seen_restored: u64,
+    seen_failures: u64,
     engine: Arc<Engine>,
     tray: Option<Tray>,
     tab: Tab,
@@ -90,6 +97,9 @@ impl App {
                 f.set_texts(lang.feedback_texts());
                 f
             },
+            rate: Default::default(),
+            seen_restored: 0,
+            seen_failures: 0,
             engine,
             tray,
             tab: Tab::Microphones,
@@ -408,6 +418,29 @@ impl App {
                 }
             });
         });
+        if self.rate.show(ui, &mut self.settings.rate, STORE_ID, Some(self.lang.code()), false) {
+            crate::settings::save(&self.settings);
+        }
+    }
+
+    /// Feeds the Store line: a lock that held (a level or default put back)
+    /// is a good moment; a lost device, refused change or stopped engine
+    /// hides it.
+    fn track_rate_moments(&mut self) {
+        let (restored, failures, stopped) = {
+            let s = self.engine.state();
+            (s.restored, s.failures, s.snapshot.error.is_some())
+        };
+        if restored != self.seen_restored {
+            self.seen_restored = restored;
+            if self.rate.good_moment(&mut self.settings.rate, &self.version, STORE_ID) {
+                crate::settings::save(&self.settings);
+            }
+        }
+        if failures != self.seen_failures || stopped {
+            self.seen_failures = failures;
+            self.rate.bad_moment();
+        }
     }
 
     fn sync_tray(&mut self) {
@@ -450,6 +483,7 @@ impl eframe::App for App {
             }
         }
         self.sync_tray();
+        self.track_rate_moments();
 
         egui::Panel::bottom("footer").show(ui_root, |ui| self.footer(ui));
         let t = self.t;

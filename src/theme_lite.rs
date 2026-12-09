@@ -34,6 +34,20 @@ pub fn palette(ctx: &egui::Context) -> Palette {
     }
 }
 
+/// The small text size used by the Store line (src/rate.rs).
+pub fn small() -> egui::FontId {
+    egui::FontId::proportional(11.5)
+}
+
+/// A text link in a given font, in the accent colour (src/rate.rs).
+pub fn link(ui: &mut egui::Ui, text: &str, font: egui::FontId) -> egui::Response {
+    let colour = ui.visuals().hyperlink_color;
+    let response = ui.add(
+        egui::Label::new(egui::RichText::new(text).font(font).color(colour)).sense(egui::Sense::click()),
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// egui's default fonts have no semibold, so this is the regular face.
 pub fn semibold() -> FontFamily {
     FontFamily::Proportional

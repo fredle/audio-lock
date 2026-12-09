@@ -64,6 +64,10 @@ pub struct Shared {
     pub config: Config,
     pub snapshot: Snapshot,
     pub log: ActivityLog,
+    /// Times a lock held (a level or default device put back); counts up.
+    pub restored: u64,
+    /// Times a lock could not hold (device lost, change refused); counts up.
+    pub failures: u64,
 }
 
 enum Event {
@@ -389,6 +393,7 @@ fn pass(
             .unwrap_or_else(|| t.another_device.into())
     };
     let mut events: Vec<String> = Vec::new();
+    let (mut good, mut bad) = (0u64, 0u64);
 
     // Microphone locks.
     let locked_ids: HashSet<&str> = config.locks.iter().map(|l| l.id.as_str()).collect();
@@ -401,6 +406,7 @@ fn pass(
         let Some(active) = active else {
             regs.remove(&l.id);
             if before == Some(true) {
+                bad += 1;
                 events.push(fill(t.log_disconnected, &[("name", &l.name)]));
             }
             continue;
@@ -420,10 +426,13 @@ fn pass(
                 Ok(r) => {
                     regs.insert(l.id.clone(), r);
                 }
-                Err(e) => events.push(fill(
-                    t.log_cannot_watch,
-                    &[("name", &l.name), ("err", &e.to_string())],
-                )),
+                Err(e) => {
+                    bad += 1;
+                    events.push(fill(
+                        t.log_cannot_watch,
+                        &[("name", &l.name), ("err", &e.to_string())],
+                    ))
+                }
             }
         }
         if config.paused {
@@ -434,6 +443,7 @@ fn pass(
             if logic::volume_differs(current, l.level) {
                 match unsafe { reg.endpoint.SetMasterVolumeLevelScalar(l.level, std::ptr::null()) } {
                     Ok(()) => {
+                        good += 1;
                         events.push(fill(
                             t.log_level_restored,
                             &[
@@ -444,10 +454,13 @@ fn pass(
                         ));
                         refreshed_volumes.insert(l.id.clone(), l.level);
                     }
-                    Err(e) => events.push(fill(
-                        t.log_level_failed,
-                        &[("name", &l.name), ("err", &e.to_string())],
-                    )),
+                    Err(e) => {
+                        bad += 1;
+                        events.push(fill(
+                            t.log_level_failed,
+                            &[("name", &l.name), ("err", &e.to_string())],
+                        ))
+                    }
                 }
             }
         }
@@ -471,6 +484,7 @@ fn pass(
                 let switched_to = current.as_deref().map(&name_of).unwrap_or_else(|| t.no_device.into());
                 match set_default_endpoint(&pin.id, roles) {
                     Ok(()) => {
+                        good += 1;
                         events.push(fill(
                             t.log_default_restored,
                             &[
@@ -481,14 +495,17 @@ fn pass(
                         ));
                         current = Some(pin.id.clone());
                     }
-                    Err(e) => events.push(fill(
-                        t.log_default_failed,
-                        &[
-                            ("slot", t.slot_short(slot)),
-                            ("name", &pin.name),
-                            ("err", &e.to_string()),
-                        ],
-                    )),
+                    Err(e) => {
+                        bad += 1;
+                        events.push(fill(
+                            t.log_default_failed,
+                            &[
+                                ("slot", t.slot_short(slot)),
+                                ("name", &pin.name),
+                                ("err", &e.to_string()),
+                            ],
+                        ))
+                    }
                 }
             }
         }
@@ -502,6 +519,8 @@ fn pass(
         }
     }
     let mut s = lock(shared);
+    s.restored += good;
+    s.failures += bad;
     for e in events {
         s.log.push(now_string(), e);
     }

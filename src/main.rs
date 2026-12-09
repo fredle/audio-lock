@@ -14,6 +14,7 @@ mod theme;
 mod audio;
 mod autostart;
 mod logic;
+mod rate;
 mod settings;
 mod update;
 

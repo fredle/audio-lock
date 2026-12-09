@@ -22,6 +22,9 @@ pub struct Settings {
     /// Display language; `None` follows Windows.
     #[serde(default)]
     pub language: Option<crate::i18n::Lang>,
+    /// The "Rate it on the Store" line (src/rate.rs).
+    #[serde(default)]
+    pub rate: crate::rate::RateState,
 }
 
 fn default_true() -> bool {
@@ -36,6 +39,7 @@ impl Default for Settings {
             locked_mics: Vec::new(),
             pins: Default::default(),
             language: None,
+            rate: Default::default(),
         }
     }
 }
