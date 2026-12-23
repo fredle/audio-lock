@@ -7,15 +7,18 @@
 #
 #   pwsh -NoProfile -File assets/make-icon.ps1
 #
-# The build stage owns the two colours and Draw-Mark below. Everything under
-# "Factory plumbing" stays as it is.
+# Audio Lock's mark: a mixing-desk fader held in place with a strip of masking
+# tape, which is what sound engineers do to a level nobody is allowed to move.
+# Flat colours, drawn by Graphics. No glyph on a gradient (owner rule).
 
-Add-Type -AssemblyName System.Drawing
-
-# The tile's gradient, top-left to bottom-right: the app's accent, lighter to
-# deeper. Keep them close in hue; the mark on top is white.
-$TileTop    = [System.Drawing.Color]::FromArgb(255, 46,160,90)
-$TileBottom = [System.Drawing.Color]::FromArgb(255, 18,98,52)
+$Plate = [System.Drawing.Color]::FromArgb(255, 49, 75, 108)
+$Rim   = [System.Drawing.Color]::FromArgb(255, 126, 156, 190)
+$Slot  = [System.Drawing.Color]::FromArgb(255, 14, 22, 36)
+$Tick  = [System.Drawing.Color]::FromArgb(255, 196, 212, 230)
+$Cap   = [System.Drawing.Color]::FromArgb(255, 232, 82, 56)
+$CapLo = [System.Drawing.Color]::FromArgb(255, 158, 46, 34)
+$Line  = [System.Drawing.Color]::FromArgb(255, 255, 244, 224)
+$Tape  = [System.Drawing.Color]::FromArgb(255, 244, 210, 112)
 
 function New-RoundRect([single]$x, [single]$y, [single]$w, [single]$h, [single]$r) {
     $p = [System.Drawing.Drawing2D.GraphicsPath]::new()
@@ -28,53 +31,93 @@ function New-RoundRect([single]$x, [single]$y, [single]$w, [single]$h, [single]$
     $p
 }
 
-# Audio Lock's mark: a speaker, with a padlock over its corner.
-function Draw-Mark($g, [single]$left, [single]$top, [single]$size) {
-    $white = [System.Drawing.Color]::White
-    $b = [System.Drawing.SolidBrush]::new($white)
-    $spk = [System.Drawing.PointF[]]@(
-        [System.Drawing.PointF]::new($left + $size * 0.02, $top + $size * 0.30),
-        [System.Drawing.PointF]::new($left + $size * 0.20, $top + $size * 0.30),
-        [System.Drawing.PointF]::new($left + $size * 0.46, $top + $size * 0.08),
-        [System.Drawing.PointF]::new($left + $size * 0.46, $top + $size * 0.72),
-        [System.Drawing.PointF]::new($left + $size * 0.20, $top + $size * 0.50),
-        [System.Drawing.PointF]::new($left + $size * 0.02, $top + $size * 0.50))
-    $g.FillPolygon($b, $spk)
-    # padlock, bottom right, with a gap of tile colour round it
-    $gap = [System.Drawing.SolidBrush]::new($TileBottom)
-    $g.FillPath($gap, (New-RoundRect ($left + $size * 0.48) ($top + $size * 0.34) ($size * 0.52) ($size * 0.66) ($size * 0.14)))
-    $g.FillPath($b, (New-RoundRect ($left + $size * 0.55) ($top + $size * 0.58) ($size * 0.38) ($size * 0.36) ($size * 0.07)))
-    $sp = [System.Drawing.Pen]::new($white, [single]($size * 0.10))
-    $g.DrawArc($sp, $left + $size * 0.63, $top + $size * 0.42, $size * 0.24, $size * 0.34, 180, 180)
-    $sp.Dispose(); $gap.Dispose(); $b.Dispose()
+# One rounded block, in fractions of the mark's box.
+function Add-Block($g, $color, $box, [single]$x, [single]$y, [single]$w, [single]$h, [single]$r) {
+    $b = [System.Drawing.SolidBrush]::new($color)
+    $path = New-RoundRect ($box[0] + $x * $box[2]) ($box[0] + $y * $box[2]) ($w * $box[2]) ($h * $box[2]) ($r * $box[2])
+    $g.FillPath($b, $path)
+    $path.Dispose(); $b.Dispose()
+}
+
+# $simple drops the scale marks and fattens the rest, for 24 px and below.
+function Draw-Mark($g, [single]$left, [single]$size, [bool]$simple) {
+    $box = @($left, 0, $size)
+    if ($simple) {
+        Add-Block $g $Slot $box 0.42 0.07 0.16 0.86 0.08
+        Add-Block $g $CapLo $box 0.19 0.30 0.62 0.52 0.09
+        Add-Block $g $Cap $box 0.19 0.30 0.62 0.43 0.09
+        Add-Block $g $Line $box 0.19 0.60 0.62 0.09 0.01
+        $tapeY = 0.37; $tapeH = 0.18
+    } else {
+        Add-Block $g $Slot $box 0.455 0.09 0.09 0.82 0.045
+        foreach ($y in 0.15, 0.27, 0.73, 0.85) {
+            Add-Block $g $Tick $box 0.16 $y 0.15 0.028 0.014
+            Add-Block $g $Tick $box 0.69 $y 0.15 0.028 0.014
+        }
+        $shade = [System.Drawing.Color]::FromArgb(80, 0, 0, 0)
+        Add-Block $g $shade $box 0.29 0.36 0.47 0.45 0.07
+        Add-Block $g $CapLo $box 0.265 0.31 0.47 0.45 0.07
+        Add-Block $g $Cap $box 0.265 0.31 0.47 0.38 0.07
+        Add-Block $g $Line $box 0.265 0.575 0.47 0.05 0.01
+        $tapeY = 0.43; $tapeH = 0.175
+    }
+
+    # The tape: a tilted strip with torn ends, stuck across cap and desk.
+    $state = $g.Save()
+    $g.TranslateTransform($left + 0.5 * $size, $tapeY * $size + $left)
+    $g.RotateTransform(-27)
+    $hw = 0.47 * $size; $hh = $tapeH * $size / 2; $t = 0.035 * $size
+    $pts = [System.Drawing.PointF[]]@(
+        [System.Drawing.PointF]::new(-$hw, -$hh),
+        [System.Drawing.PointF]::new($hw, -$hh),
+        [System.Drawing.PointF]::new($hw - $t, -$hh / 2),
+        [System.Drawing.PointF]::new($hw, 0),
+        [System.Drawing.PointF]::new($hw - $t, $hh / 2),
+        [System.Drawing.PointF]::new($hw, $hh),
+        [System.Drawing.PointF]::new(-$hw, $hh),
+        [System.Drawing.PointF]::new(-$hw + $t, $hh / 2),
+        [System.Drawing.PointF]::new(-$hw, 0),
+        [System.Drawing.PointF]::new(-$hw + $t, -$hh / 2))
+    $shadow = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(70, 0, 0, 0))
+    $g.TranslateTransform(0, 0.022 * $size)
+    $g.FillPolygon($shadow, $pts)
+    $g.TranslateTransform(0, -0.022 * $size)
+    $b = [System.Drawing.SolidBrush]::new($Tape)
+    $g.FillPolygon($b, $pts)
+    $b.Dispose(); $shadow.Dispose()
+    $g.Restore($state)
 }
 
 # ------------------------------------------------------- Factory plumbing
 
-function New-IconBitmap([int]$size, [bool]$rounded) {
+function New-IconBitmap([int]$size, [bool]$rounded, [bool]$simple = $false) {
     $bmp = [System.Drawing.Bitmap]::new($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.SmoothingMode = 'AntiAlias'
     $g.PixelOffsetMode = 'HighQuality'
     $g.Clear([System.Drawing.Color]::Transparent)
     $s = [single]$size
-    $brush = [System.Drawing.Drawing2D.LinearGradientBrush]::new(
-        [System.Drawing.PointF]::new(0, 0), [System.Drawing.PointF]::new($s, $s), $TileTop, $TileBottom)
-    if ($rounded) { $g.FillPath($brush, (New-RoundRect 0 0 $s $s ($s * 0.22))) }
-    else { $g.FillRectangle($brush, 0, 0, $s, $s) }
-    # The mark sits in the middle 60% of the tile, or 50% of the full-bleed
-    # logo, which the Store crops and overlays more tightly.
-    $span = if ($rounded) { 0.60 } else { 0.50 }
+    $brush = [System.Drawing.SolidBrush]::new($Plate)
+    if ($rounded) {
+        $g.FillPath($brush, (New-RoundRect 0 0 $s $s ($s * 0.22)))
+        # A lighter rim keeps the tile's edge on a dark taskbar.
+        $pen = [System.Drawing.Pen]::new($Rim, [single]($s * 0.025))
+        $in = [single]($s * 0.0125)
+        $g.DrawPath($pen, (New-RoundRect $in $in ($s - 2 * $in) ($s - 2 * $in) ($s * 0.21)))
+        $pen.Dispose()
+    } else { $g.FillRectangle($brush, 0, 0, $s, $s) }
+    $brush.Dispose()
+    # Full tile; a little inset on the full-bleed Store logo, which is cropped.
+    $span = if ($rounded) { 1.0 } else { 0.86 }
     $markSize = $s * $span
-    $origin = ($s - $markSize) / 2
-    Draw-Mark $g ([single]$origin) ([single]$origin) ([single]$markSize)
+    Draw-Mark $g ([single](($s - $markSize) / 2)) ([single]$markSize) $simple
     $g.Dispose()
     $bmp
 }
 
 function Get-Scaled([int]$size) {
     # Draw large and scale down so small sizes stay smooth.
-    $big = New-IconBitmap ([math]::Max($size * 4, 256)) $true
+    $big = New-IconBitmap ([math]::Max($size * 4, 256)) $true ($size -le 24)
     $small = [System.Drawing.Bitmap]::new($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [System.Drawing.Graphics]::FromImage($small)
     $g.InterpolationMode = 'HighQualityBicubic'
