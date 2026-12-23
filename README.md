@@ -45,9 +45,11 @@ value (`AudioLock`) under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 
 ## Privacy
 
-No telemetry, no accounts, no admin rights. The only network traffic is the
-update check against this project's GitHub Releases (about once a day, and only
-if "Automatically update" is on). Audio is never recorded or read; the app only
+No telemetry, no accounts, no admin rights. The app checks dl.highbough.org for
+a newer version (about once a day, and only if "Automatically update" is on).
+If you send a feedback note from the window, the note, the app's name and
+version and the platform go to feedback.highbough.org, only when you press Send.
+There is no other network traffic. Audio is never recorded or read; the app only
 reads and sets volume levels and default-device assignments.
 
 ## Build
