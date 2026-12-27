@@ -85,7 +85,7 @@ pub fn run_background_update() {
 }
 
 /// Downloads the full package under a temporary name, which Velopack ignores, and gives it
-/// its real name only once every program in it is verified. Velopack's own downloader is not
+/// its real name only once the package is verified. Velopack's own downloader is not
 /// used: it replaces Update.exe from the package before anyone has checked it.
 fn fetch_verified(info: &UpdateInfo) -> Result<(), String> {
     let locator = auto_locate_app_manifest(LocationContext::FromCurrentExe).map_err(|e| e.to_string())?;
@@ -103,8 +103,17 @@ fn fetch_verified(info: &UpdateInfo) -> Result<(), String> {
     }
     let file = if target.exists() { &target } else { &part };
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let main_exe = exe.file_name().and_then(|n| n.to_str()).ok_or("no program name")?;
-    let update_exe = crate::verify::verify_package(file, main_exe).inspect_err(|_| {
+    let (product, _) = crate::verify::product_info(&exe)?;
+    let built = semver::Version::parse(env!("CARGO_PKG_VERSION")).map_err(|e| e.to_string())?;
+    let expected = crate::verify::Expected {
+        app_id: &locator.get_manifest_id(),
+        main_exe: exe.file_name().and_then(|n| n.to_str()).ok_or("no program name")?,
+        product: &product,
+        channel: &locator.get_manifest_channel(),
+        running: &locator.get_manifest_version().max(built),
+        offered: &asset.Version,
+    };
+    let update_exe = crate::verify::verify_package(file, &expected).inspect_err(|_| {
         let _ = std::fs::remove_file(file);
     })?;
     if file == &part {

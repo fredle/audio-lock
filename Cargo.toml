@@ -9,13 +9,16 @@ repository = "https://github.com/fredle/audio-lock"
 eframe = { version = "0.36.2", default-features = false, features = ["glow", "default_fonts"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
-velopack = "1.2"
+# public-utils: verify.rs reads the package manifest with Velopack's own parser.
+velopack = { version = "1.2", features = ["public-utils"] }
+# Already in the build through velopack; verify.rs compares versions.
+semver = "1"
 # Reads the downloaded update package to check its signatures (already in the build through velopack).
 zip = { version = "8.6", default-features = false, features = ["deflate"] }
 # Already in the build through velopack; used to send in-app feedback.
 ureq = "3"
 # COM bindings for Core Audio (endpoint volume, device enumeration).
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem", "Win32_Devices_FunctionDiscovery", "Win32_System_SystemInformation", "Win32_System_Registry", "Win32_Globalization", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Security_WinTrust", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem", "Win32_Devices_FunctionDiscovery", "Win32_System_SystemInformation", "Win32_System_Registry", "Win32_Globalization", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Security_WinTrust", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Storage_FileSystem"] }
 # The #[implement]/#[interface] macros expand to paths in this crate (already
 # pulled in by `windows`).
 windows-core = "0.62"

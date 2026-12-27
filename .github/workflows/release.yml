@@ -99,18 +99,21 @@ jobs:
             --signTemplate $signTemplate
           if ($LASTEXITCODE -ne 0) { throw "vpk pack failed with exit code $LASTEXITCODE" }
 
-      # Installed copies refuse a package that is not signed by us (src/verify.rs): check
-      # this one the same way before anything is published.
-      - name: Verify the update package signatures
+      # Installed copies refuse a package that is not signed by us, or that does not hold
+      # exactly the files and versions they expect (src/verify.rs): check this one the
+      # same way before anything is published.
+      - name: Verify the update package
         shell: pwsh
         run: |
           $version = $env:GITHUB_REF_NAME -replace '^v',''
           $package = Get-ChildItem "Releases" -Filter "*$version*full.nupkg" | Select-Object -First 1
           if (-not $package) { throw "no full package for $version under Releases\" }
           $env:VERIFY_PACKAGE = $package.FullName
-          $env:VERIFY_MAIN_EXE = "audio_lock.exe"
+          $env:VERIFY_EXE = (Resolve-Path "target\release\audio_lock.exe").Path
+          $env:VERIFY_APP_ID = "AudioLock"
+          $env:VERIFY_VERSION = $version
           cargo test --release accepts_the_release_package -- --ignored
-          if ($LASTEXITCODE -ne 0) { throw "the update package failed signature verification" }
+          if ($LASTEXITCODE -ne 0) { throw "the update package failed verification" }
 
       - name: Publish GitHub Release
         shell: pwsh
