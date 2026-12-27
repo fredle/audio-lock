@@ -17,6 +17,7 @@ mod logic;
 mod rate;
 mod settings;
 mod update;
+mod verify;
 
 fn main() {
     // First thing, always: Velopack may need to run an install/uninstall/
