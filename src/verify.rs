@@ -54,6 +54,24 @@ struct Checks {
 
 const CHECKS: Checks = Checks { signature: verify_file, product: product_info };
 
+/// An entry's decoded name: zip 8 gives the text, zip 9 (which some apps use for their own
+/// files) a result.
+trait EntryName {
+    fn text(self) -> Result<String, String>;
+}
+
+impl EntryName for &str {
+    fn text(self) -> Result<String, String> {
+        Ok(self.to_string())
+    }
+}
+
+impl EntryName for Result<std::borrow::Cow<'_, str>, zip::result::ZipError> {
+    fn text(self) -> Result<String, String> {
+        self.map(std::borrow::Cow::into_owned).map_err(|e| e.to_string())
+    }
+}
+
 /// Verifies the package at `path`. Returns the new Update.exe (the package's `Squirrel.exe`),
 /// taken from the bytes that were verified.
 pub fn verify_package(path: &Path, expected: &Expected) -> Result<Vec<u8>, String> {
@@ -156,7 +174,7 @@ fn check_package(mut file: impl Read + Seek, work: &Path, expected: &Expected, c
     // with different bytes can decode to one name, so entries are read by index below.
     let mut names = Vec::with_capacity(zip.len());
     for i in 0..zip.len() {
-        names.push(zip.by_index_raw(i).map_err(|e| e.to_string())?.name().to_string());
+        names.push(zip.by_index_raw(i).map_err(|e| e.to_string())?.name().text()?);
     }
     if let Some(name) = names.iter().find(|n| !allowed.contains(n.as_str())) {
         return Err(format!("unexpected file in package: {name}"));
