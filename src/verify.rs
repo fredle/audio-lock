@@ -109,7 +109,11 @@ fn check_manifest(m: &Manifest, expected: &Expected) -> Result<(), String> {
     if !m.runtime_dependencies.trim().is_empty() {
         return Err("asks for runtime dependencies".to_string());
     }
-    // The title becomes a shortcut's file name.
+    // The title becomes a shortcut's file name, and names the stub Update.exe writes to the
+    // install folder: one called `Update` would overwrite Update.exe itself.
+    if m.title.trim().eq_ignore_ascii_case("update") {
+        return Err("title is the updater's name".to_string());
+    }
     if m.title.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) || m.title.contains(char::is_control) || m.title.starts_with('.') {
         return Err("title is not a file name".to_string());
     }
@@ -148,9 +152,19 @@ fn check_package(mut file: impl Read + Seek, work: &Path, expected: &Expected, c
 
     // Exact names only: no other folder, `..`, `\`, `:`, `__symlink` or second manifest.
     let allowed: HashSet<&str> = ["[Content_Types].xml", "_rels/.rels", "setup.ico", &nuspec, &installed_manifest, &main, &updater, &stubs[0], &stubs[1], &stubs[2]].into();
-    let names: Vec<String> = zip.file_names().map(str::to_string).collect();
+    // Names as they are decoded, which is what Velopack writes to disk: two entries stored
+    // with different bytes can decode to one name, so entries are read by index below.
+    let mut names = Vec::with_capacity(zip.len());
+    for i in 0..zip.len() {
+        names.push(zip.by_index_raw(i).map_err(|e| e.to_string())?.name().to_string());
+    }
     if let Some(name) = names.iter().find(|n| !allowed.contains(n.as_str())) {
         return Err(format!("unexpected file in package: {name}"));
+    }
+    // Windows file names ignore case.
+    let mut seen = HashSet::new();
+    if !names.iter().all(|n| seen.insert(n.to_lowercase())) {
+        return Err("two files in the package have the same name".to_string());
     }
     for required in [&main, &updater] {
         if !names.contains(required) {
@@ -160,7 +174,8 @@ fn check_package(mut file: impl Read + Seek, work: &Path, expected: &Expected, c
 
     let mut update_exe = Vec::new();
     for (i, name) in names.iter().enumerate() {
-        let bytes = read_entry(&mut zip, name)?;
+        let mut bytes = Vec::new();
+        zip.by_index(i).and_then(|mut entry| Ok(entry.read_to_end(&mut bytes)?)).map_err(|e| format!("{name}: {e}"))?;
         let is_program = name.ends_with(".exe");
         if !is_program && !bytes.starts_with(b"MZ") {
             continue;
@@ -426,6 +441,32 @@ mod tests {
         assert!(err.contains("same name"), "{err}");
     }
 
+    /// One name stored as UTF-8 and again in the DOS code page: both would be written out.
+    #[test]
+    fn refuses_two_entries_that_decode_to_one_name() {
+        let mut all = with("MyApp.nuspec", &nuspec("<title>\u{e9}</title>"));
+        all.retain(|f| !f.0.ends_with("_ExecutionStub.exe"));
+        all.push(("lib/app/\u{e9}_ExecutionStub.exe".to_string(), APP.to_vec()));
+        all.push(("lib/app/X_ExecutionStub.exe".to_string(), b"MZ unsigned".to_vec()));
+        let mut package = zipped(&all);
+        let (from, to) = (b"lib/app/X_Exec", b"lib/app/\x82_Exec");
+        while let Some(at) = package.windows(from.len()).position(|w| w == from) {
+            package[at..at + to.len()].copy_from_slice(to);
+        }
+        let err = check_as(package, "1.1.0", "1.2.0").unwrap_err();
+        assert!(err.contains("same name"), "{err}");
+    }
+
+    /// Stubs for the title and the id that differ only in case are one file on disk.
+    #[test]
+    fn refuses_names_that_differ_only_in_case() {
+        let mut all = with("MyApp.nuspec", &nuspec("<title>myapp</title>"));
+        all.retain(|f| !f.0.ends_with("_ExecutionStub.exe"));
+        all.push(("lib/app/myapp_ExecutionStub.exe".to_string(), APP.to_vec()));
+        all.push(("lib/app/MyApp_ExecutionStub.exe".to_string(), APP.to_vec()));
+        refused(&all, "same name");
+    }
+
     #[test]
     fn refuses_manifests_that_differ_from_this_app() {
         for (extra, why) in [
@@ -435,6 +476,7 @@ mod tests {
             ("<channel>..\\x</channel>", "channel"),
             ("<runtimeDependencies>net8</runtimeDependencies>", "runtime dependencies"),
             ("<title>..\\..\\Startup\\x</title>", "not a file name"),
+            ("<title>Update</title>", "updater's name"),
             ("<shortcutLocations>Startup</shortcutLocations>", "shortcuts"),
             ("<shortcutAumid>someone.else</shortcutAumid>", "shortcut id"),
         ] {
